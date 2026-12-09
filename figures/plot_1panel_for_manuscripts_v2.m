@@ -72,7 +72,20 @@ thisScriptDir = fileparts(mfilename('fullpath'));
 if isempty(thisScriptDir) || contains(thisScriptDir, 'LiveEditorEvaluationHelper')
     thisScriptDir = pwd;   % Run Section: assumes MATLAB is in this script's folder
 end
-mainPath = fileparts(thisScriptDir);   % ...\<experiment>\analysis_scripts
+% FIX: walk up from this script until a folder holds raw_data\ (= project).
+% Works whether the script sits in analysis_scripts\ or analysis_scripts\figures\.
+% mainPath = the folder just below the project on the way up (analysis_scripts).
+projectPath = thisScriptDir;
+mainPath    = thisScriptDir;
+while ~isfolder(fullfile(projectPath, 'raw_data'))
+    parentPath = fileparts(projectPath);
+    if strcmp(parentPath, projectPath)   % reached the drive root
+        error('No raw_data folder found above %s', thisScriptDir);
+    end
+    mainPath    = projectPath;
+    projectPath = parentPath;
+end
+fprintf('Project folder: %s\n', projectPath);
 cd(mainPath);
 projectPath = fileparts(mainPath);   % FIX: was fileparts(pwd); analysis_scripts lives one level below the project
 pqPath      = fullfile(projectPath, 'processed_data', 'pq_cleaned_data');
