@@ -14,8 +14,11 @@
 %   - Bulk DO (mg/L)         if the experiment had optodes (repData.hasDO)
 %   - Hydraulic response     flowrate (µL/min) for cP, ΔP (mbar) for cQ
 %
+% Windows are typed as [start end], [110 end], [start 50], or numbers;
+% 'start' and 'end' mean the first and last data point of the experiment.
+%
 % Statistics, per signal and window: mean, SD, and n of the values with
-% WINDOW_START <= t <= WINDOW_END. SD describes how much the signal varies
+% window start <= t <= window end. SD describes how much the signal varies
 % over time inside the window. The hydraulic values are the smoothed series
 % (q_smooth, dP_smooth), so their SD is smaller than the SD of the raw
 % sensor readings, and their n counts sensor samples (about 1 per second),
@@ -29,9 +32,12 @@ clear; clc; close all;
 
 %% ---- User settings -----------------------------------------------------
 
-% Time window(s) in hours, one row per window: [start end]
-% e.g. [10 20] or [0 10; 30 40; 60 70]. Leave [] to be asked.
-WINDOWS = [];
+% Time window(s) in hours, one row per window, written as text.
+% 'start' = first data point, 'end' = last data point. Examples:
+%   '[10 20]'   '[start end]'   '[110 end]'   '[start 50]'
+%   '[start 10; 30 40; 60 end]'   (several windows)
+% Leave '' to be asked when the script runs.
+WINDOWS = '[108 end]';
 
 % Hydraulic signal: 'auto' (flowrate for cP, ΔP for cQ), 'flowrate',
 % 'deltaP', or 'both'
@@ -79,22 +85,6 @@ R = L.repData;
 fprintf('Loaded %s\n', repFile);
 fprintf('Experiment: %s (%s)\n', R.expLabel, R.exp_type);
 
-%% ---- Time windows --------------------------------------------------------
-
-if isempty(WINDOWS)
-    if isfield(R, 'shiftedToPeak') && R.shiftedToPeak
-        fprintf('Time axis: t = 0 h at peak bulk permeability.\n');
-    end
-    if isfield(R, 'xMax_h')
-        fprintf('Data run to t = %.1f h.\n', R.xMax_h);
-    end
-    WINDOWS = input('Time window(s) in hours, [start end] or [s1 e1; s2 e2]: ');
-end
-if isempty(WINDOWS) || size(WINDOWS, 2) ~= 2 || any(WINDOWS(:,2) <= WINDOWS(:,1))
-    error('WINDOWS must be [start end] rows with end > start, e.g. [10 20; 40 50].');
-end
-nW = size(WINDOWS, 1);
-
 %% ---- Find the available signals -------------------------------------------
 
 sig = struct('name', {}, 'unit', {}, 't', {}, 'y', {}, 'color', {});
@@ -141,6 +131,30 @@ if nS == 0
     error('No biomass, DO, or hydraulic data found in %s.', repFile);
 end
 
+%% ---- Time windows --------------------------------------------------------
+
+% 'start' and 'end' = first and last time of any signal plotted
+allT     = vertcat(sig.t);
+tDataMin = min(allT);
+tDataMax = max(allT);
+
+if isfield(R, 'shiftedToPeak') && R.shiftedToPeak
+    fprintf('Time axis: t = 0 h at peak bulk permeability.\n');
+end
+fprintf('Data run from t = %.2f h (start) to t = %.2f h (end).\n', tDataMin, tDataMax);
+
+if isnumeric(WINDOWS) && ~isempty(WINDOWS)
+    WINDOWS = mat2str(WINDOWS);   % numeric matrix still accepted
+end
+if isempty(WINDOWS)
+    WINDOWS = input('Time window(s) in hours, e.g. [start end], [110 end], [start 50], [10 20; 30 40]: ', 's');
+end
+WINDOWS = parseWindows(WINDOWS, tDataMin, tDataMax);
+nW = size(WINDOWS, 1);
+for w = 1:nW
+    fprintf('Window %d: %.2f to %.2f h\n', w, WINDOWS(w,1), WINDOWS(w,2));
+end
+
 %% ---- Statistics ---------------------------------------------------------
 
 M  = nan(nS, nW);   % mean
@@ -184,14 +198,14 @@ for s = 1:nS
 end
 disp(T);
 
-winTag = strjoin(arrayfun(@(a, b) sprintf('%s-%sh', numTag(a), numTag(b)), ...
+winTag = strjoin(arrayfun(@(a, b) sprintf('%s-%sh', numTag(round(a,1)), numTag(round(b,1))), ...
                  WINDOWS(:,1), WINDOWS(:,2), 'UniformOutput', false), '_');
 outBase = fullfile(plotPath, sprintf('%s_window_mean_std_%s', expLabel, winTag));
 writetable(T, [outBase '.csv']);
 
 %% ---- Figure -------------------------------------------------------------
 
-winLabels = arrayfun(@(a, b) sprintf('%g–%g h', a, b), WINDOWS(:,1), WINDOWS(:,2), ...
+winLabels = arrayfun(@(a, b) sprintf('%g–%g h', round(a,1), round(b,1)), WINDOWS(:,1), WINDOWS(:,2), ...
                      'UniformOutput', false);
 
 fig = figure('Units', 'inches', 'Position', [1 1 panelW_in*nS figH_in], 'Color', 'w');
@@ -253,6 +267,39 @@ fprintf('Saved %s.png\n', outBase);
 fprintf('Saved %s.csv\n', outBase);
 
 %% ---- Local functions ----------------------------------------------------
+
+function W = parseWindows(str, tMin, tMax)
+    % '[start 50; 110 end]' -> [tMin 50; 110 tMax]
+    str = lower(strtrim(char(str)));
+    str = strrep(strrep(str, '[', ''), ']', '');
+    rowsTxt = strsplit(str, ';');
+    rowsTxt = rowsTxt(~cellfun(@(c) isempty(strtrim(c)), rowsTxt));
+    if isempty(rowsTxt)
+        error('No time window given. Example: [start end] or [110 end].');
+    end
+    W = nan(numel(rowsTxt), 2);
+    for i = 1:numel(rowsTxt)
+        parts = strsplit(strtrim(strrep(rowsTxt{i}, ',', ' ')));
+        if numel(parts) ~= 2
+            error('Window "%s" needs exactly two values, e.g. [110 end].', strtrim(rowsTxt{i}));
+        end
+        for j = 1:2
+            switch parts{j}
+                case 'start', W(i,j) = tMin;
+                case 'end',   W(i,j) = tMax;
+                otherwise
+                    v = str2double(parts{j});
+                    if isnan(v)
+                        error('Cannot read "%s". Use a number, start, or end.', parts{j});
+                    end
+                    W(i,j) = v;
+            end
+        end
+        if W(i,2) <= W(i,1)
+            error('Window %d ends (%.2f h) before it starts (%.2f h).', i, W(i,2), W(i,1));
+        end
+    end
+end
 
 function s = makeSignal(name, unit, t, y, color)
     s = struct('name', name, 'unit', unit, 't', t(:), 'y', y(:), 'color', color);
