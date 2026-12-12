@@ -41,6 +41,9 @@ The scripts in `05_transport_simulations/`, `04_hydraulics/bulk_permeability/`, 
 
 ---
 
+### **Grain Mask Images**
+- Reference grain masks are in [`templates/grain_mask/`](templates/grain_mask). `01_preprocessing/registration.m` asks you to pick one the first time it runs.
+
 ## **Preparation/Pre-processing**
 
 ### **Folder Structure Setup**
@@ -119,8 +122,13 @@ MainFolderProject/
 
 > *Note:* Tiled mosaics can be flat-field corrected with `01_preprocessing/shading_correction/` and stacked and stitched with `01_preprocessing/merge_mosaic/`. See the README in each folder.
 
-### **Grain Mask Images**
-- Reference grain masks are in [`templates/grain_mask/`](templates/grain_mask). `01_preprocessing/registration.m` asks you to pick one the first time it runs.
+### **Brightfield Intensity Correction (developed for Leica DMi1)**
+- Rescales brightfield images captured at a different light intensity so they match a correctly lit reference image. The grain mask serves as the calibration reference.
+- Open the script in MATLAB and define the inputs at the top:
+  ```
+  01_preprocessing/light_adjustment.m
+  ```
+> *Note:* The mask and the fitting images must be registered and aligned.
 
 ### **Create Imaging Timestamp Log**
 - Using `Properties` in **LAS X software**, create an Excel file in the `logs/` folder named:
@@ -207,18 +215,6 @@ MainFolderProject/
   ```
   processed_images/thresholded_images/sensitivity_0.##_main_results/
   ```
-
-### **Background Subtraction in Fiji (optional)**
-- `02_image_analysis/BackSub_Thresholding.ijm` subtracts the t = 0 brightfield image from each registered image, removes grains with the inverted grain mask, and thresholds with Otsu.
-> *Note:* This macro saves its outputs to `Desktop\background_subtracted\` and `Desktop\thresholded_images\`. Move them into `processed_images/` before running `bioOccu_density_overlay.m`.
-
-### **Brightfield Intensity Correction (if needed)**
-- Rescales brightfield images captured at a different light intensity so they match a correctly lit reference image. The grain mask serves as the calibration reference.
-- Open the script in MATLAB and define the inputs at the top:
-  ```
-  01_preprocessing/light_adjustment.m
-  ```
-> *Note:* The mask and the fitting images must be registered and aligned.
 
 ### **DO Ratio and Distribution Heatmap (if any)**
 - Open and run in MATLAB:
@@ -353,5 +349,12 @@ All figures are saved in `processed_data/plots/` of the experiment.
 | `figures/plot_1panel_only_hydraulics.m` | Flowrate and ΔP only, read directly from the raw sensor files |
 | `figures/plot_density_evolution.m` | Space-time heatmap of biofilm density from the thresholded biomass matrices |
 | `figures/plot_biomass_age.m` | Ridgeline and density plots of biomass age (not up to date code) |
+
+---
+
+## **Old scripts/macros**
+### **Background Subtraction in Fiji (optional)**
+- `02_image_analysis/BackSub_Thresholding.ijm` subtracts the t = 0 brightfield image from each registered image, removes grains with the inverted grain mask, and thresholds with Otsu.
+> *Note:* This macro saves its outputs to `Desktop\background_subtracted\` and `Desktop\thresholded_images\`. Move them into `processed_images/` before running `bioOccu_density_overlay.m`.
 
 ---
