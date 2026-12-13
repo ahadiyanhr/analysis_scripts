@@ -51,7 +51,7 @@
 % INPUT (choose one source below)
 %   'mapped' : processed_data/do_mapped/do_mapped_t###.mat from heatmap_cal.m
 %              (variable "mapped", blockwise DO map). The reactor columns are
-%              cut with the same rule as biomass_occupation_bulkDO_cal.m and
+%              cut with logs/reactor_crop.xlsx, as in biomass_occupation_bulkDO_cal.m, and
 %              split into 15 strips along x; each strip averages all rows.
 %   'csv'    : wide DO profile CSV from the DO mapping script (X_mm, then
 %              one DO_t<n>_<m>min column per frame).
@@ -65,12 +65,16 @@
 %   Figure 1  r vs time
 %   Figure 2  r vs mean DO
 %   Figure 3  pdepe fit vs measured profiles
+%   Figure 4  mean +/- std of r in the time windows set by rWindowEdges_h
 %   Workspace variable Tout: one row per image number with r, fit error, mean DO
+%   Workspace variable Twin: one row per time window with n, mean r and std r
 %   (type  Tout  to look at it, or  P  and  S  for the raw fit and data).
 %
 % Notes
-%   * Run this from the analysis_scripts folder (paths are relative to it,
-%     as in the other repo scripts).
+%   * The script finds the experiment folder from its own location
+%     (analysis_scripts\03_oxygen_optodes\), so it runs from any folder.
+%   * The reactor columns come from logs/reactor_crop.xlsx, the same crop as
+%     biomass_occupation_bulkDO_cal.m (default 105 to 6605 of 6710 px).
 %   * D must be on the TRUE time base (m^2/s with real seconds). A D fitted
 %     on the CSV minute labels (1 min per frame) must be divided by the true
 %     minutes per frame first.
@@ -85,15 +89,16 @@
 
 clear; clc; close all;
 
-% FIX: new layout. This script now sits one folder below analysis_scripts
-% (for example analysis_scripts\03_oxygen_optodes\). mainPath must still point to
-% analysis_scripts itself, so every relative path below works as before.
+% FIX: locate the experiment from this file's own folder. The script sits in
+% analysis_scripts\03_oxygen_optodes\, so the old fullfile('..', ...) paths
+% pointed at analysis_scripts\ instead of the experiment folder.
 thisScriptDir = fileparts(mfilename('fullpath'));
 if isempty(thisScriptDir) || contains(thisScriptDir, 'LiveEditorEvaluationHelper')
     thisScriptDir = pwd;   % Run Section: assumes MATLAB is in this script's folder
 end
-mainPath = fileparts(thisScriptDir);   % ...\<experiment>\analysis_scripts
-cd(mainPath);   % FIX: the fullfile('..', ...) paths below resolve from analysis_scripts
+mainPath    = fileparts(thisScriptDir);   % ...\<experiment>\analysis_scripts
+projectPath = fileparts(mainPath);        % ...\<experiment>
+cd(mainPath);                             % a relative csvFile is read from analysis_scripts, as before
 
 %% =========================================================
 %  USER SETTINGS  <- edit here
@@ -103,29 +108,33 @@ cd(mainPath);   % FIX: the fullfile('..', ...) paths below resolve from analysis
 D_m2s = 4.99e-9;          % <-- m^2/s on the TRUE time base
 
 % --- No-flow interval to analyze ---
-imageRange = [12 57];          % <-- [first last] Image# of the no-flow interval
+imageRange = [10 82];          % <-- [first last] Image# of the no-flow interval
                           %     (Image# numbering of imaging_timestamp.xlsx); [] = all
                           %     Only these images enter the fits.
 
 % --- Where the experimental DO map lives ---
 dataSource   = 'mapped';  % 'mapped' or 'csv'
-mappedDir    = fullfile('..', 'processed_data', 'do_mapped');
+mappedDir    = fullfile(projectPath, 'processed_data', 'do_mapped');   % FIX: was fullfile('..', ...)
 imageOffset  = 0;         % Image# = (number in do_mapped_t###.mat) + imageOffset
 csvFile      = 'DO_profile_timeseries_biotic.csv';
 firstImageCsv = 0;        % Image# of the FIRST column of the CSV
 nStrips      = 15;        % strips along the reactor ('mapped' source)
 reactorLength_mm = 15;    % reactor length ('mapped' source)
+% FIX: reactor columns from logs/reactor_crop.xlsx (same crop as
+% biomass_occupation_bulkDO_cal.m); these defaults apply only without that file
+cropFile     = fullfile(projectPath, 'logs', 'reactor_crop.xlsx');
+cropDefault  = [105 6605 6710];   % [x_left_px x_right_px reference_width_px]
 
 % --- Photobleaching correction (applies to dataSource = 'mapped' only) ---
 bleachCorrect = true;     % false: use the mapped DO as it is
-bleachFile    = fullfile('..', 'logs', 'photobleaching.xlsx');
+bleachFile    = fullfile(projectPath, 'logs', 'photobleaching.xlsx');   % FIX: was fullfile('..', ...)
 bleachSheets  = {'20250130-sample231', '20250130-sample201'};   % fitted separately, then averaged
-calibDir      = fullfile('..', 'logs');       % folder holding calibration_summary*.csv
+calibDir      = fullfile(projectPath, 'logs');   % folder holding calibration_summary*.csv  % FIX: was fullfile('..', ...)
 shotOfImage0  = 1;        % shot number of Image# 0 in the bleaching calibration; the
                           % shot of Image# i is shotOfImage0 + i (one shot per image)
 
 % --- Time of every image ---
-stampFile      = fullfile('..', 'logs', 'imaging_timestamp.xlsx');
+stampFile      = fullfile(projectPath, 'logs', 'imaging_timestamp.xlsx');   % FIX: was fullfile('..', ...)
 dtFallback_min = NaN;     % minutes between images, used only if there is no stampFile
 
 % --- Numerics ---
@@ -137,6 +146,11 @@ icPolyDeg   = 2;      % degree of the smooth polynomial fitted to the starting p
 fitPlotImages = [20 40 50];   % Image# of the intervals to show (start image); [] = 6 evenly spaced
 fitPlotCols   = 5;    % panels per row
 
+% --- Time windows for the windowed-mean figure (Figure 4) ---
+% FIX: new setting. Window edges in experiment hours; -Inf / Inf mean
+% "first analyzed image" / "last analyzed image". Windows: [first,12), [12,21), [21,end].
+rWindowEdges_h = [-inf 12 21 Inf];
+
 %% =========================================================
 %  LOAD THE EXPERIMENTAL DO MAP
 %% =========================================================
@@ -147,7 +161,8 @@ switch lower(dataSource)
             bleachOpts = struct('file', bleachFile, 'sheets', {bleachSheets}, ...
                                 'calibDir', calibDir, 'shotOfImage0', shotOfImage0);
         end
-        S = load_from_mapped(mappedDir, imageOffset, imageRange, nStrips, reactorLength_mm, bleachOpts);
+        crop = read_reactor_crop(cropFile, cropDefault);   % FIX: shared reactor crop
+        S = load_from_mapped(mappedDir, imageOffset, imageRange, nStrips, reactorLength_mm, bleachOpts, crop);
     case 'csv'
         S = load_from_csv(csvFile, firstImageCsv, imageRange);
         if bleachCorrect
@@ -197,9 +212,57 @@ ax1 = axes(fig1); hold(ax1, 'on');
 plot(ax1, t_h, P.r, '-', 'Color', clrR, 'LineWidth', 2.0);
 yline(ax1, 0, '-', 'Color', [0.2 0.2 0.2], 'LineWidth', 0.5);
 xlabel(ax1, 'Experiment time (h)', 'FontSize', 10, 'FontWeight', 'bold');
-ylabel(ax1, 'O_2 consumption rate r (mg L^{-1} h^{-1})', 'FontSize', 10, 'FontWeight', 'bold');
+ylabel(ax1, 'O_2 consumption rate r (mg.L^{-1}.h^{-1})', 'FontSize', 10, 'FontWeight', 'bold');
 grid(ax1, 'on'); box(ax1, 'on');
 ax1.GridAlpha = 0.15; ax1.LineWidth = 0.8; ax1.FontSize = 9; ax1.FontWeight = 'bold';
+
+%% =========================================================
+%  FIGURE 4: MEAN +/- STD OF r OVER THREE TIME WINDOWS
+%  FIX: new figure. Each r belongs to the interval image i -> i+1, so it is
+%  assigned to a window by the interval midpoint, not by the start image.
+%% =========================================================
+tMid_h = nan(nT, 1);
+tMid_h(1:nT-1) = 0.5 * (t_h(1:nT-1) + t_h(2:nT));    % last image has no interval
+
+wEdges = rWindowEdges_h;
+wEdges(1)   = max(wEdges(1),   t_h(1));               % -Inf -> first analyzed image
+wEdges(end) = min(wEdges(end), t_h(end));             % Inf  -> last analyzed image
+nW = numel(wEdges) - 1;
+
+rMean = nan(nW, 1);  rStd = nan(nW, 1);  rN = zeros(nW, 1);
+wLabel = cell(nW, 1);
+for w = 1:nW
+    if w < nW
+        inW = tMid_h >= wEdges(w) & tMid_h <  wEdges(w+1);
+    else
+        inW = tMid_h >= wEdges(w) & tMid_h <= wEdges(w+1);   % include the last interval
+    end
+    rw = P.r(inW & isfinite(P.r));
+    rN(w)    = numel(rw);
+    rMean(w) = mean(rw);
+    rStd(w)  = std(rw);
+    wLabel{w} = sprintf('%.0f-%.0f h', wEdges(w), wEdges(w+1));
+end
+
+Twin = table(wLabel, wEdges(1:end-1)', wEdges(2:end)', rN, rMean, rStd, ...
+    'VariableNames', {'Window', 'Start_h', 'End_h', 'n_intervals', 'r_mean_mgLh', 'r_std_mgLh'});
+disp(Twin);
+
+fig4 = figure('Color', 'w', 'Units', 'inches', 'Position', [1 1 4 3.8]);
+ax4 = axes(fig4); hold(ax4, 'on');
+bar(ax4, 1:nW, rMean, 0.55, 'FaceColor', clrR, 'FaceAlpha', 0.35, ...
+    'EdgeColor', clrR, 'LineWidth', 1.2);
+errorbar(ax4, 1:nW, rMean, rStd, 'LineStyle', 'none', ...
+    'Color', [0.2 0.2 0.2], 'LineWidth', 1.2, 'CapSize', 8);
+yline(ax4, 0, '-', 'Color', [0.2 0.2 0.2], 'LineWidth', 0.5);
+ax4.XTick = 1:nW;
+ax4.XTickLabel = wLabel;
+xlim(ax4, [0.4 nW + 0.6]);
+xlabel(ax4, 'cP Experiment time window', 'FontSize', 10, 'FontWeight', 'bold');
+ylabel(ax4, 'Mean Oxygen Consumption Rate (mg L^{-1} h^{-1})', 'FontSize', 10, 'FontWeight', 'bold');
+grid(ax4, 'on'); box(ax4, 'on');
+ax4.XGrid = 'off';
+ax4.GridAlpha = 0.15; ax4.LineWidth = 0.8; ax4.FontSize = 9; ax4.FontWeight = 'bold';
 
 %% =========================================================
 %  FIGURE 2: r vs mean DO
@@ -266,15 +329,15 @@ for q = 1:nP
 end
 sgtitle(fig3, 'pdepe fit vs measured DO profiles (dark = start image, light = next image)', ...
     'FontSize', 9, 'FontWeight', 'bold');
-fprintf('Done. Results are in the workspace variables Tout, P and S; nothing was saved.\n');
+fprintf('Done. Results are in the workspace variables Tout, Twin, P and S; nothing was saved.\n');
 
 %% =========================================================
 %  LOCAL FUNCTIONS
 %% =========================================================
-function S = load_from_mapped(mappedDir, imageOffset, imageRange, nStrips, L_mm, bleachOpts)
+function S = load_from_mapped(mappedDir, imageOffset, imageRange, nStrips, L_mm, bleachOpts, crop)
 % Reads do_mapped_t###.mat (variable "mapped"), removes photobleaching
-% (if bleachOpts is not empty), cuts the reactor columns with the repo rule
-% (reactor_cols), and averages the map into nStrips strips along x. Only the
+% (if bleachOpts is not empty), cuts the reactor columns with the reactor
+% crop (reactor_cols), and averages the map into nStrips strips along x. Only the
 % images inside imageRange are loaded.
     f = dir(fullfile(mappedDir, 'do_mapped_t*.mat'));
     if isempty(f)
@@ -311,7 +374,10 @@ function S = load_from_mapped(mappedDir, imageOffset, imageRange, nStrips, L_mm,
         if ~isempty(bleachOpts)
             M = remove_bleaching(M, rF(j) * gF(j), alphaS, KsvS);
         end
-        [cs, ce] = reactor_cols(size(M, 2), size(M, 1));
+        [cs, ce] = reactor_cols(size(M, 2), crop);   % FIX: crop from logs/reactor_crop.xlsx
+        if j == 1
+            fprintf('DO maps: %d px wide -> reactor columns %d to %d\n', size(M, 2), cs, ce);
+        end
         R = M(:, cs:ce);
         edges = round(linspace(1, size(R, 2) + 1, nStrips + 1));
         for k = 1:nStrips
@@ -376,12 +442,41 @@ function [I0, Iinf, k, R2] = fit_bleach_curve(n, I)
     R2 = 1 - sum((I - Ihat).^2) / sum((I - mean(I)).^2);
 end
 
-function [cs, ce] = reactor_cols(W, H)
-% Same rule as biomass_occupation_bulkDO_cal.m: reactor length = 1.5 x image height.
-    reactor_L = round(1.5 * H);
-    center = round(W / 2);
-    cs = max(1, center - round(reactor_L / 2));
-    ce = min(W, center + round(reactor_L / 2));
+function crop = read_reactor_crop(xlsxFile, def)
+% FIX: new. Same crop as biomass_occupation_bulkDO_cal.m: x_left_px,
+% x_right_px and reference_width_px from the first sheet of
+% logs/reactor_crop.xlsx, in pixels of the reference grain mask.
+    crop = struct('x_left_px', def(1), 'x_right_px', def(2), 'reference_width_px', def(3));
+    if isfile(xlsxFile)
+        T = readtable(xlsxFile, 'Sheet', 1);
+        need = {'x_left_px', 'x_right_px', 'reference_width_px'};
+        if ~all(ismember(need, T.Properties.VariableNames)) || height(T) < 1
+            error('%s needs the columns x_left_px, x_right_px and reference_width_px.', xlsxFile);
+        end
+        crop.x_left_px          = T.x_left_px(1);
+        crop.x_right_px         = T.x_right_px(1);
+        crop.reference_width_px = T.reference_width_px(1);
+        src = xlsxFile;
+    else
+        warning('No %s; using the default crop %d to %d of %d px.', xlsxFile, def(1), def(2), def(3));
+        src = 'defaults';
+    end
+    if crop.x_left_px < 1 || crop.x_right_px > crop.reference_width_px || crop.x_right_px <= crop.x_left_px
+        error('Reactor crop must satisfy 1 <= x_left_px < x_right_px <= reference_width_px.');
+    end
+    fprintf('Reactor crop: x = %g to %g of %g px, from %s\n', ...
+        crop.x_left_px, crop.x_right_px, crop.reference_width_px, src);
+end
+
+function [cs, ce] = reactor_cols(W, crop)
+% FIX: reactor columns in a map W px wide, scaled from reference-mask pixels
+% (same function as biomass_occupation_bulkDO_cal.m).
+    scale = W / crop.reference_width_px;
+    cs = max(1, round(crop.x_left_px  * scale));
+    ce = min(W, round(crop.x_right_px * scale));
+    if ce <= cs
+        error('Reactor crop leaves no columns in a map %d px wide.', W);
+    end
 end
 
 function S = load_from_csv(csvFile, firstImage, imageRange)
