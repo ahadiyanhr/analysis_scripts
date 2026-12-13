@@ -70,6 +70,7 @@ echo.
 echo Copying log templates into logs...
 call :copy_template "imaging_timestamp.xlsx"
 call :copy_template "sensor_offset.xlsx"
+call :copy_template "reactor_crop.xlsx"
 
 :: --- Create Original Files Folder ---
 echo.
