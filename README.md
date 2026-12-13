@@ -159,6 +159,14 @@ MainFolderProject/
   - `pressure_diff`
 > *Note:* Use [this template](templates/sensor_offset.xlsx) for reference.
 
+### **Define the Reactor Section**
+- `templates/create_project_folders.bat` copies [`reactor_crop.xlsx`](templates/reactor_crop.xlsx) into `logs/`. If it is missing, copy it there yourself.
+- It sets the part of the reactor that `02_image_analysis/biomass_occupation_bulkDO_cal.m` uses for biomass occupation and bulk DO:
+  - `x_left_px`, `x_right_px`: left and right edges, in pixels of the reference grain mask (default 105 and 6605)
+  - `reference_width_px`: width of that mask (`mask_long_hip.tif`: 6710 x 4332 px, so 6710)
+- The script scales the edges to the width of each image, so the same values work for the thresholded images and the blockwise DO maps. Narrow the range to analyse only part of the reactor.
+> *Note:* Without `logs/reactor_crop.xlsx`, the script uses the defaults and prints a warning. The crop used is saved in the results as `data.reactor_crop`.
+
 ### **Optode Calibration (if any)**
 > *Note:* The full procedure is in [`03_oxygen_optodes/optode_calibration/README.md`](03_oxygen_optodes/optode_calibration/README.md).
 - Copy the folder **`03_oxygen_optodes/optode_calibration`** into the main calibration images folder.
@@ -249,6 +257,7 @@ MainFolderProject/
   ```
   02_image_analysis/biomass_occupation_bulkDO_cal.m
   ```
+- The reactor section comes from `logs/reactor_crop.xlsx` (see **Define the Reactor Section**).
 - Biomass occupation and bulk DO data are saved in:
   ```
   processed_data/biomass_occupation_bulkDO/
